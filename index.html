@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Chấm công">
+<meta name="theme-color" content="#0f172a">
+<title>Chấm công khuôn mặt</title>
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/dist/face-api.js"></script>
+<style>
+  :root { --bg:#0f172a; --card:#1e293b; --line:#334155; --text:#f1f5f9; --muted:#94a3b8;
+          --ok:#16a34a; --info:#2563eb; --warn:#d97706; --err:#dc2626; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+  body { padding:env(safe-area-inset-top) 14px env(safe-area-inset-bottom); display:flex; flex-direction:column; }
+  header { display:flex; align-items:center; justify-content:space-between; padding:12px 2px; }
+  #clock { font-size:34px; font-weight:700; font-variant-numeric:tabular-nums; letter-spacing:1px; }
+  #date { color:var(--muted); font-size:14px; }
+  .iconbtn { background:var(--card); border:1px solid var(--line); color:var(--text); border-radius:12px;
+    width:46px; height:46px; font-size:22px; }
+  .cam { position:relative; border-radius:18px; overflow:hidden; background:#000; border:2px solid var(--line); }
+  .cam video, .cam canvas { width:100%; height:auto; display:block; transform:scaleX(-1); }
+  .cam canvas { position:absolute; left:0; top:0; height:100%; }
+  .result { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
+    text-align:center; padding:20px; font-size:20px; }
+  .result .big { font-size:30px; font-weight:800; margin:6px 0; }
+  .result .icon { font-size:64px; line-height:1; }
+  .result.ok { background:rgba(22,163,74,.93);} .result.info{ background:rgba(37,99,235,.93);}
+  .result.err { background:rgba(220,38,38,.93);}
+  #status { margin:14px 0 6px; padding:14px; border-radius:14px; background:var(--card); text-align:center;
+    font-size:19px; font-weight:600; min-height:56px; }
+  #status.warn { color:#fbbf24; }
+  #stats { color:var(--muted); text-align:center; font-size:14px; }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:16px; margin-top:12px; }
+  .panel h2 { margin:0 0 10px; font-size:20px; }
+  label { display:block; font-size:14px; color:var(--muted); margin:10px 0 4px; }
+  input { width:100%; padding:13px; font-size:17px; border-radius:10px; border:1px solid var(--line);
+    background:#0b1222; color:var(--text); }
+  button.main { width:100%; margin-top:14px; padding:15px; font-size:18px; font-weight:700; border:0; border-radius:12px;
+    background:var(--info); color:#fff; }
+  button.sec { width:100%; margin-top:10px; padding:13px; font-size:16px; border-radius:12px;
+    background:transparent; color:var(--text); border:1px solid var(--line); }
+  button:disabled { opacity:.5; }
+  .hint { color:var(--muted); font-size:14px; line-height:1.45; margin-top:10px; }
+  .bar { height:10px; background:#0b1222; border-radius:6px; overflow:hidden; margin-top:12px; }
+  .bar > div { height:100%; width:0; background:var(--ok); transition:width .2s; }
+  .hidden { display:none !important; }
+  #menu { position:fixed; inset:0; background:rgba(0,0,0,.6); display:flex; align-items:flex-end; z-index:10; }
+  #menu .panel { width:100%; margin:0 0 calc(14px + env(safe-area-inset-bottom)); }
+</style>
+</head>
+<body>
+
+<header>
+  <div><div id="clock">--:--</div><div id="date"></div></div>
+  <button class="iconbtn" id="menuBtn" aria-label="Menu">⚙︎</button>
+</header>
+
+<!-- Cài đặt kết nối (lần đầu) -->
+<section id="scrSetup" class="panel hidden">
+  <h2>Cài đặt kết nối</h2>
+  <label>Đường link Apps Script (kết thúc bằng /exec)</label>
+  <input id="inUrl" type="url" placeholder="https://script.google.com/macros/s/.../exec" autocapitalize="off" autocorrect="off">
+  <label>Mã kết nối (SECRET_KEY)</label>
+  <input id="inKey" type="text" autocapitalize="off" autocorrect="off">
+  <button class="main" id="btnSave">Lưu và kiểm tra</button>
+  <div class="hint" id="setupMsg"></div>
+</section>
+
+<!-- Màn hình bắt đầu -->
+<section id="scrStart" class="panel hidden">
+  <h2>Máy chấm công</h2>
+  <div class="hint">Bấm nút bên dưới để mở camera. Nên đặt iPhone cố định ở cửa, màn hình hướng về phía nhân viên, và tắt Tự động khóa.</div>
+  <button class="main" id="btnStart">Bắt đầu chấm công</button>
+  <div class="hint" id="startMsg"></div>
+</section>
+
+<!-- Camera -->
+<section id="scrCam" class="hidden">
+  <div class="cam">
+    <video id="video" playsinline muted autoplay></video>
+    <canvas id="overlay"></canvas>
+    <div id="result" class="result hidden"></div>
+  </div>
+  <div id="status">Đang tải…</div>
+  <div id="stats"></div>
+
+  <!-- Đăng ký nhân viên -->
+  <div id="enrollPanel" class="panel hidden">
+    <h2>Đăng ký khuôn mặt</h2>
+    <div id="enrollForm">
+      <label>Mã PIN quản lý</label>
+      <input id="inPin" type="password" inputmode="numeric">
+      <label>Mã nhân viên (ví dụ NV01)</label>
+      <input id="inId" type="text" autocapitalize="characters" autocorrect="off">
+      <label>Họ và tên</label>
+      <input id="inName" type="text" autocorrect="off">
+      <button class="main" id="btnEnroll">Bắt đầu chụp</button>
+    </div>
+    <div class="bar"><div id="enrollBar"></div></div>
+    <div class="hint">Nhân viên nhìn thẳng vào camera, sau đó xoay đầu nhẹ sang trái, sang phải. Máy sẽ tự chụp 5 lần. Một nhân viên đăng ký lại sẽ thay thế khuôn mặt cũ.</div>
+    <button class="sec" id="btnEnrollClose">Quay lại chấm công</button>
+  </div>
+</section>
+
+<!-- Menu -->
+<div id="menu" class="hidden">
+  <div class="panel">
+    <h2>Menu</h2>
+    <button class="sec" id="mEnroll">Đăng ký nhân viên mới</button>
+    <button class="sec" id="mReload">Tải lại danh sách nhân viên</button>
+    <button class="sec" id="mSetup">Cài đặt kết nối</button>
+    <button class="main" id="mClose">Đóng</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/model/';
+  const THRESHOLD = 0.5;     // càng nhỏ càng khắt khe (0.4 – 0.55)
+  const MIN_FACE_RATIO = 0.2;// khuôn mặt phải chiếm ít nhất 20% bề ngang khung hình
+  const SAMPLES = 5;
+  const RESULT_MS = 3000;
+
+  const $ = id => document.getElementById(id);
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  };
+  const pad = n => String(n).padStart(2, '0');
+  const localDate = (d = new Date()) => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+
+  let cfg = store.get('cc_cfg', null);
+  let matcher = null, empMap = {}, checkedToday = new Set(), dayKey = localDate();
+  let mode = 'scan', paused = false, running = false, lastLabel = null, streak = 0;
+  let enroll = null, wakeLock = null;
+  const video = $('video'), overlay = $('overlay');
+  let detOpts;
+
+  /* ---------- đồng hồ ---------- */
+  const THU = ['Chủ nhật','Thứ hai','Thứ ba','Thứ tư','Thứ năm','Thứ sáu','Thứ bảy'];
+  function tick() {
+    const d = new Date();
+    $('clock').textContent = pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+    $('date').textContent = THU[d.getDay()] + ', ' + pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + '/' + d.getFullYear();
+  }
+  setInterval(tick, 1000); tick();
+
+  /* ---------- màn hình ---------- */
+  function show(id) { ['scrSetup','scrStart','scrCam'].forEach(s => $(s).classList.toggle('hidden', s !== id)); }
+  function setStatus(t, warn) { $('status').textContent = t; $('status').classList.toggle('warn', !!warn); }
+  function updateStats() {
+    const total = Object.keys(empMap).length;
+    const q = store.get('cc_queue', []).length;
+    $('stats').textContent = `Hôm nay đã chấm: ${checkedToday.size}/${total} người` + (q ? ` · ${q} lượt chờ gửi (mất mạng)` : '');
+  }
+  function showResult(kind, name, msg) {
+    const icon = kind === 'ok' ? '✓' : kind === 'info' ? 'ℹ︎' : '✕';
+    const r = $('result');
+    r.className = 'result ' + kind;
+    r.innerHTML = '';
+    [['icon', icon], ['big', name], ['', msg]].forEach(([c, t]) => { const d = document.createElement('div'); if (c) d.className = c; d.textContent = t; r.appendChild(d); });
+  }
+  function hideResult() { $('result').className = 'result hidden'; }
+
+  /* ---------- API ---------- */
+  async function apiGet(action) {
+    const u = new URL(cfg.url);
+    u.searchParams.set('action', action); u.searchParams.set('key', cfg.key);
+    const r = await fetch(u.toString());
+    return r.json();
+  }
+  async function apiPost(data) {
+    const r = await fetch(cfg.url, { method: 'POST', body: JSON.stringify(Object.assign({ key: cfg.key }, data)) });
+    return r.json();
+  }
+
+  /* ---------- cài đặt ---------- */
+  $('btnSave').onclick = async () => {
+    const url = $('inUrl').value.trim(), key = $('inKey').value.trim();
+    if (!/^https:\/\/script\.google(usercontent)?\.com\/.+/.test(url)) { $('setupMsg').textContent = 'Đường link chưa đúng. Link phải bắt đầu bằng https://script.google.com/'; return; }
+    $('btnSave').disabled = true; $('setupMsg').textContent = 'Đang kiểm tra…';
+    const old = cfg; cfg = { url, key };
+    try {
+      const r = await apiGet('ping');
+      if (!r.ok) throw new Error(r.error || 'Không kết nối được');
+      store.set('cc_cfg', cfg);
+      $('setupMsg').textContent = 'Kết nối thành công!';
+      setTimeout(() => running ? show('scrCam') : show('scrStart'), 600);
+    } catch (e) {
+      cfg = old;
+      $('setupMsg').textContent = 'Lỗi: ' + e.message + '. Kiểm tra lại link, mã kết nối và quyền truy cập "Bất kỳ ai".';
+    }
+    $('btnSave').disabled = false;
+  };
+
+  /* ---------- khởi động ---------- */
+  $('btnStart').onclick = async () => {
+    $('btnStart').disabled = true;
+    try {
+      $('startMsg').textContent = 'Đang tải mô hình nhận diện (lần đầu mất khoảng 10–30 giây)…';
+      await faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL);
+      await faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL);
+      await faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL);
+      detOpts = new faceapi.SsdMobilenetv1Options({ minConfidence: 0.5, maxResults: 1 });
+
+      $('startMsg').textContent = 'Đang mở camera…';
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } } });
+      video.srcObject = stream;
+      await video.play();
+      await new Promise(r => video.videoWidth ? r() : video.addEventListener('loadedmetadata', r, { once: true }));
+      overlay.width = video.videoWidth; overlay.height = video.videoHeight;
+
+      show('scrCam');
+      await loadEmployees();
+      keepAwake();
+      running = true;
+      loop();
+    } catch (e) {
+      $('startMsg').textContent = 'Không khởi động được: ' + e.message + '. Hãy cho phép quyền camera cho Safari (Cài đặt > Safari > Camera).';
+      $('btnStart').disabled = false;
+    }
+  };
+
+  async function keepAwake() {
+    try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && running) keepAwake(); });
+
+  async function loadEmployees() {
+    setStatus('Đang tải danh sách nhân viên…');
+    try {
+      const r = await apiGet('employees');
+      if (!r.ok) throw new Error(r.error);
+      empMap = {};
+      const labeled = r.employees.map(e => {
+        empMap[e.id] = e.name;
+        return new faceapi.LabeledFaceDescriptors(e.id, e.descriptors.map(d => new Float32Array(d)));
+      });
+      matcher = labeled.length ? new faceapi.FaceMatcher(labeled, THRESHOLD) : null;
+      checkedToday = new Set(r.checkedToday || []);
+      dayKey = localDate();
+      store.set('cc_emp', r.employees);
+      setStatus(labeled.length ? 'Mời nhìn vào camera' : 'Chưa có nhân viên. Vào ⚙︎ > Đăng ký nhân viên mới', !labeled.length);
+    } catch (e) {
+      // mất mạng: dùng danh sách đã lưu lần trước
+      const cached = store.get('cc_emp', []);
+      empMap = {};
+      const labeled = cached.map(e => { empMap[e.id] = e.name; return new faceapi.LabeledFaceDescriptors(e.id, e.descriptors.map(d => new Float32Array(d))); });
+      matcher = labeled.length ? new faceapi.FaceMatcher(labeled, THRESHOLD) : null;
+      setStatus('Không tải được danh sách (' + e.message + '). Đang dùng dữ liệu cũ.', true);
+    }
+    updateStats();
+  }
+
+  /* ---------- vòng lặp nhận diện ---------- */
+  async function loop() {
+    if (!running) return;
+    try {
+      if (localDate() !== dayKey) { dayKey = localDate(); checkedToday = new Set(); loadEmployees(); }
+      if (!paused && video.readyState >= 2) {
+        const det = await faceapi.detectSingleFace(video, detOpts).withFaceLandmarks().withFaceDescriptor();
+        draw(det);
+        if (mode === 'scan') await onScan(det);
+        else if (mode === 'enroll') await onEnroll(det);
+      }
+    } catch (e) { console.error(e); }
+    setTimeout(loop, 200);
+  }
+
+  function draw(det) {
+    const ctx = overlay.getContext('2d');
+    ctx.clearRect(0, 0, overlay.width, overlay.height);
+    if (!det) return;
+    const b = det.detection.box;
+    ctx.lineWidth = 4; ctx.strokeStyle = '#22c55e';
+    ctx.strokeRect(b.x, b.y, b.width, b.height);
+  }
+
+  function bigEnough(det) { return det.detection.box.width >= video.videoWidth * MIN_FACE_RATIO; }
+
+  async function onScan(det) {
+    if (!det) { streak = 0; setStatus('Mời nhìn vào camera'); return; }
+    if (!bigEnough(det)) { streak = 0; setStatus('Lại gần camera hơn một chút'); return; }
+    if (!matcher) { setStatus('Chưa có nhân viên. Vào ⚙︎ > Đăng ký nhân viên mới', true); return; }
+    const best = matcher.findBestMatch(det.descriptor);
+    if (best.label === 'unknown') { streak = 0; lastLabel = null; setStatus('Không nhận ra khuôn mặt', true); return; }
+    if (best.label === lastLabel) streak++; else { lastLabel = best.label; streak = 1; }
+    if (streak < 2) { setStatus('Đang nhận diện…'); return; }   // phải khớp 2 lần liên tiếp
+    streak = 0; lastLabel = null;
+    await doCheckin(best.label, best.distance);
+  }
+
+  function snapshot() {
+    try {
+      const c = document.createElement('canvas');
+      c.width = 240; c.height = Math.round(240 * video.videoHeight / video.videoWidth);
+      c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
+      return c.toDataURL('image/jpeg', 0.6);
+    } catch (e) { return ''; }
+  }
+
+  async function doCheckin(id, distance) {
+    paused = true;
+    const name = empMap[id] || id;
+    if (checkedToday.has(id)) {
+      showResult('info', name, 'Hôm nay bạn đã chấm công rồi');
+    } else {
+      const payload = { action: 'checkin', id, distance: +distance.toFixed(3), clientTime: new Date().toISOString() };
+      setStatus('Đang gửi…');
+      try {
+        const r = await apiPost(Object.assign({ photo: snapshot() }, payload));
+        if (!r.ok) throw Object.assign(new Error(r.error || 'Lỗi'), { server: true });
+        checkedToday.add(id);
+        showResult(r.status === 'already' ? 'info' : 'ok', r.name,
+          r.status === 'already' ? 'Đã chấm công lúc ' + r.time : 'Chấm công thành công lúc ' + r.time);
+      } catch (e) {
+        if (e.server) { showResult('err', name, e.message); }
+        else {
+          const q = store.get('cc_queue', []); q.push(Object.assign({ queued: true }, payload)); store.set('cc_queue', q);
+          checkedToday.add(id);
+          showResult('ok', name, 'Đã lưu tạm vì mất mạng, máy sẽ tự gửi lại');
+        }
+      }
+      updateStats();
+    }
+    setStatus('Mời nhìn vào camera');
+    setTimeout(() => { hideResult(); paused = false; }, RESULT_MS);
+  }
+
+  // gửi lại các lượt chấm công bị lưu tạm khi mất mạng
+  async function flushQueue() {
+    if (!cfg) return;
+    let q = store.get('cc_queue', []);
+    if (!q.length) return;
+    const rest = [];
+    for (const item of q) {
+      try { const r = await apiPost(item); if (!r.ok && !r.error) rest.push(item); }
+      catch (e) { rest.push(item); }
+    }
+    store.set('cc_queue', rest);
+    updateStats();
+  }
+  setInterval(flushQueue, 30000);
+
+  /* ---------- đăng ký khuôn mặt ---------- */
+  function openEnroll() {
+    $('enrollPanel').classList.remove('hidden');
+    $('enrollForm').classList.remove('hidden');
+    $('enrollBar').style.width = '0';
+    mode = 'idle'; enroll = null;
+    setStatus('Chế độ đăng ký nhân viên');
+  }
+  function closeEnroll() {
+    $('enrollPanel').classList.add('hidden');
+    mode = 'scan'; enroll = null; paused = false;
+    setStatus('Mời nhìn vào camera');
+  }
+  $('btnEnrollClose').onclick = closeEnroll;
+
+  $('btnEnroll').onclick = async () => {
+    const pin = $('inPin').value.trim(), id = $('inId').value.trim().toUpperCase(), name = $('inName').value.trim();
+    if (!pin || !id || !name) { setStatus('Nhập đủ mã PIN, mã nhân viên và họ tên', true); return; }
+    $('btnEnroll').disabled = true;
+    try {
+      const r = await apiPost({ action: 'checkPin', pin });
+      if (!r.ok) { setStatus('Sai mã PIN quản lý', true); $('btnEnroll').disabled = false; return; }
+    } catch (e) { setStatus('Không kết nối được: ' + e.message, true); $('btnEnroll').disabled = false; return; }
+    $('btnEnroll').disabled = false;
+    $('enrollForm').classList.add('hidden');
+    enroll = { pin, id, name, samples: [], last: 0 };
+    mode = 'enroll';
+    setStatus(`Đang chụp ${name}: nhìn thẳng vào camera`);
+  };
+
+  async function onEnroll(det) {
+    if (!enroll) return;
+    if (!det) { setStatus('Không thấy khuôn mặt, nhìn vào camera'); return; }
+    if (!bigEnough(det)) { setStatus('Lại gần camera hơn một chút'); return; }
+    if (Date.now() - enroll.last < 700) return;
+
+    if (enroll.samples.length === 0 && matcher) {
+      const best = matcher.findBestMatch(det.descriptor);
+      if (best.label !== 'unknown' && best.label !== enroll.id && best.distance < 0.42) {
+        setStatus(`Khuôn mặt này giống ${empMap[best.label]} (${best.label}). Kiểm tra lại mã NV.`, true);
+        mode = 'idle'; $('enrollForm').classList.remove('hidden'); enroll = null; return;
+      }
+    }
+    enroll.samples.push(Array.from(det.descriptor, v => Math.round(v * 1e5) / 1e5));
+    enroll.last = Date.now();
+    const n = enroll.samples.length;
+    $('enrollBar').style.width = (n / SAMPLES * 100) + '%';
+    const tips = ['nhìn thẳng', 'xoay nhẹ sang trái', 'xoay nhẹ sang phải', 'ngẩng nhẹ lên', 'cúi nhẹ xuống'];
+    setStatus(n < SAMPLES ? `Đã chụp ${n}/${SAMPLES} – ${tips[n]}` : 'Đang lưu…');
+    if (n < SAMPLES) return;
+
+    const e = enroll; mode = 'idle'; enroll = null;
+    try {
+      const r = await apiPost({ action: 'enroll', pin: e.pin, id: e.id, name: e.name, descriptors: e.samples });
+      if (!r.ok) throw new Error(r.error);
+      setStatus(`${r.updated ? 'Đã cập nhật' : 'Đã đăng ký'} ${r.name} (${r.id})`);
+      $('inId').value = ''; $('inName').value = '';
+      await loadEmployees();
+      setStatus(`${r.updated ? 'Đã cập nhật' : 'Đã đăng ký'} ${r.name}. Có thể đăng ký người tiếp theo.`);
+    } catch (err) {
+      setStatus('Lưu thất bại: ' + err.message, true);
+    }
+    $('enrollBar').style.width = '0';
+    $('enrollForm').classList.remove('hidden');
+  }
+
+  /* ---------- menu ---------- */
+  const menu = $('menu');
+  $('menuBtn').onclick = () => menu.classList.remove('hidden');
+  $('mClose').onclick = () => menu.classList.add('hidden');
+  $('mEnroll').onclick = () => {
+    menu.classList.add('hidden');
+    if (!running) { setStatus(''); $('startMsg').textContent = 'Hãy bấm "Bắt đầu chấm công" trước, rồi vào lại menu để đăng ký.'; return; }
+    openEnroll();
+  };
+  $('mReload').onclick = () => { menu.classList.add('hidden'); if (running) loadEmployees(); };
+  $('mSetup').onclick = () => {
+    menu.classList.add('hidden');
+    if (cfg) { $('inUrl').value = cfg.url; $('inKey').value = cfg.key; }
+    $('setupMsg').textContent = '';
+    show('scrSetup');
+  };
+
+  /* ---------- bắt đầu ---------- */
+  if (typeof faceapi === 'undefined') {
+    document.body.insertAdjacentHTML('beforeend', '<div class="panel">Không tải được thư viện nhận diện. Kiểm tra kết nối mạng rồi tải lại trang.</div>');
+  }
+  show(cfg ? 'scrStart' : 'scrSetup');
+  flushQueue();
+})();
+</script>
+</body>
+</html>

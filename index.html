@@ -124,6 +124,7 @@
   const MIN_FACE_RATIO = 0.2;// khuôn mặt phải chiếm ít nhất 20% bề ngang khung hình
   const SAMPLES = 5;
   const RESULT_MS = 3000;
+  const VERSION = 'v2';
 
   const $ = id => document.getElementById(id);
   const store = {
@@ -155,7 +156,7 @@
   function updateStats() {
     const total = Object.keys(empMap).length;
     const q = store.get('cc_queue', []).length;
-    $('stats').textContent = `Hôm nay đã chấm: ${checkedToday.size}/${total} người` + (q ? ` · ${q} lượt chờ gửi (mất mạng)` : '');
+    $('stats').textContent = `Hôm nay đã chấm: ${checkedToday.size}/${total} người` + (q ? ` · ${q} lượt chờ gửi (mất mạng)` : '') + ` · ${VERSION}`;
   }
   function showResult(kind, name, msg) {
     const icon = kind === 'ok' ? '✓' : kind === 'info' ? 'ℹ︎' : '✕';
@@ -167,11 +168,23 @@
   function hideResult() { $('result').className = 'result hidden'; }
 
   /* ---------- API ---------- */
-  async function apiGet(action) {
+  // Safari trên iPhone hay chặn POST tới Apps Script, nên mọi thao tác chính đều gửi bằng GET.
+  async function apiGet(params) {
+    if (typeof params === 'string') params = { action: params };
     const u = new URL(cfg.url);
-    u.searchParams.set('action', action); u.searchParams.set('key', cfg.key);
+    Object.keys(params).forEach(k => { if (params[k] !== undefined && params[k] !== null) u.searchParams.set(k, String(params[k])); });
+    u.searchParams.set('key', cfg.key);
     const r = await fetch(u.toString());
     return r.json();
+  }
+  // Nén 1 mẫu khuôn mặt (128 số) thành chuỗi ngắn để gửi qua link.
+  function encodeDescriptor(arr) {
+    const a = new Int16Array(128);
+    for (let i = 0; i < 128; i++) a[i] = Math.max(-32768, Math.min(32767, Math.round(arr[i] * 10000)));
+    const bytes = new Uint8Array(a.buffer);
+    let s = '';
+    for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+    return btoa(s).replace(/\+/g, '-').replace(/\//g, '_');
   }
   async function apiPost(data) {
     const r = await fetch(cfg.url, { method: 'POST', body: JSON.stringify(Object.assign({ key: cfg.key }, data)) });
@@ -310,17 +323,19 @@
       showResult('info', name, 'Hôm nay bạn đã chấm công rồi');
     } else {
       const payload = { action: 'checkin', id, distance: +distance.toFixed(3), clientTime: new Date().toISOString() };
+      const photo = snapshot();
       setStatus('Đang gửi…');
       try {
-        const r = await apiPost(Object.assign({ photo: snapshot() }, payload));
+        const r = await apiGet(payload);
         if (!r.ok) throw Object.assign(new Error(r.error || 'Lỗi'), { server: true });
+        if (r.status === 'new' && photo) apiPost({ action: 'photo', id, date: r.date, photo }).catch(() => {});
         checkedToday.add(id);
         showResult(r.status === 'already' ? 'info' : 'ok', r.name,
           r.status === 'already' ? 'Đã chấm công lúc ' + r.time : 'Chấm công thành công lúc ' + r.time);
       } catch (e) {
         if (e.server) { showResult('err', name, e.message); }
         else {
-          const q = store.get('cc_queue', []); q.push(Object.assign({ queued: true }, payload)); store.set('cc_queue', q);
+          const q = store.get('cc_queue', []); q.push(Object.assign({ queued: 1 }, payload)); store.set('cc_queue', q);
           checkedToday.add(id);
           showResult('ok', name, 'Đã lưu tạm vì mất mạng, máy sẽ tự gửi lại');
         }
@@ -338,7 +353,7 @@
     if (!q.length) return;
     const rest = [];
     for (const item of q) {
-      try { const r = await apiPost(item); if (!r.ok && !r.error) rest.push(item); }
+      try { const r = await apiGet(Object.assign({}, item, { queued: 1 })); if (!r.ok && !r.error) rest.push(item); }
       catch (e) { rest.push(item); }
     }
     store.set('cc_queue', rest);
@@ -366,7 +381,7 @@
     if (!pin || !id || !name) { setStatus('Nhập đủ mã PIN, mã nhân viên và họ tên', true); return; }
     $('btnEnroll').disabled = true;
     try {
-      const r = await apiPost({ action: 'checkPin', pin });
+      const r = await apiGet({ action: 'checkPin', pin });
       if (!r.ok) { setStatus('Sai mã PIN quản lý', true); $('btnEnroll').disabled = false; return; }
     } catch (e) { setStatus('Không kết nối được: ' + e.message, true); $('btnEnroll').disabled = false; return; }
     $('btnEnroll').disabled = false;
@@ -399,7 +414,7 @@
 
     const e = enroll; mode = 'idle'; enroll = null;
     try {
-      const r = await apiPost({ action: 'enroll', pin: e.pin, id: e.id, name: e.name, descriptors: e.samples });
+      const r = await apiGet({ action: 'enroll', pin: e.pin, id: e.id, name: e.name, d: e.samples.map(encodeDescriptor).join('.') });
       if (!r.ok) throw new Error(r.error);
       setStatus(`${r.updated ? 'Đã cập nhật' : 'Đã đăng ký'} ${r.name} (${r.id})`);
       $('inId').value = ''; $('inName').value = '';
